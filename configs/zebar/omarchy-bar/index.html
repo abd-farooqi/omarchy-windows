@@ -1,0 +1,552 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" type="text/css" href="./styles.css" />
+    <script src="./vendor-bundle.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script>
+      (function () {
+      const React = window.React;
+      const { useState, useEffect } = React;
+      const { createRoot } = window.ReactDOM;
+      const zebar = window.zebar;
+
+      const h = React.createElement;
+      const AHK_EXE = 'C:\\Program Files\\AutoHotkey\\v2\\AutoHotkey64.exe';
+      const ACTION_SCRIPT = '{{USERPROFILE_ESCAPED}}\\.glzr\\zebar\\omarchy-bar\\bar-action.ahk';
+      const POPUP_WIDGETS = ['popup-calendar', 'popup-audio', 'popup-control', 'popup-power'];
+
+      function runAction(name) {
+        zebar.shellSpawn(AHK_EXE, [ACTION_SCRIPT, name]).catch(console.error);
+      }
+
+      async function stopPopupPreset(packId, widgetName, presetName) {
+        const invoke = window.__TAURI_INTERNALS__?.invoke;
+        if (!invoke) return;
+        try {
+          await invoke('stop_widget_preset', { packId, widgetName, presetName });
+        } catch {}
+      }
+
+      function extractPresetName(st) {
+        const opts = st?.openOptions;
+        if (!opts) return st?.presetName ?? null;
+        if (typeof opts === 'string') return opts;
+        return opts.preset ?? opts.Preset ?? opts.presetName ?? opts.name ?? null;
+      }
+
+      let popupSwitching = false;
+
+      function collectWindows(node, acc = []) {
+        if (!node) return acc;
+        if (node.type === 'window') {
+          acc.push(node);
+        } else if (Array.isArray(node.children)) {
+          for (const child of node.children) collectWindows(child, acc);
+        }
+        return acc;
+      }
+
+      const providers = zebar.createProviderGroup({
+        glazewm: { type: 'glazewm' },
+        date: { type: 'date', formatting: 'EEE d MMM  HH:mm' },
+        cpu: { type: 'cpu' },
+        memory: { type: 'memory' },
+        battery: { type: 'battery' },
+        network: { type: 'network' },
+        audio: { type: 'audio' },
+        media: { type: 'media' },
+        systray: { type: 'systray' },
+      });
+
+      function App() {
+        const [output, setOutput] = useState(providers.outputMap);
+        const [showSeconds, setShowSeconds] = useState(false);
+        const [trayExpanded, setTrayExpanded] = useState(true);
+
+        async function openPopup(widgetName) {
+          if (popupSwitching) return;
+          popupSwitching = true;
+          try {
+            const mon = output.glazewm?.currentMonitor;
+            const isPrimary = mon
+              ? mon.x === 0 && mon.y === 0
+              : window.screenX === 0 && window.screenY === 0;
+            const preset = isPrimary ? 'default' : 'secondary';
+            const packId = zebar.currentWidget()?.packId ?? 'omarchy-bar';
+
+            let lastOpen = null;
+            try {
+              const lastOpenRaw = localStorage.getItem('omarchy_popup_last_opened');
+              if (lastOpenRaw) lastOpen = JSON.parse(lastOpenRaw);
+            } catch {}
+
+            const invoke = window.__TAURI_INTERNALS__?.invoke;
+            let wasAlreadyOpenHere = false;
+            let closedAny = false;
+            if (invoke) {
+              try {
+                const states = await invoke('widget_states');
+                const openWidgets = Object.values(states ?? {});
+                const toStop = [];
+                for (const st of openWidgets) {
+                  if (!POPUP_WIDGETS.includes(st.name)) continue;
+                  const stPreset =
+                    extractPresetName(st) ??
+                    (lastOpen?.name === st.name ? lastOpen.preset : null);
+                  if (st.name === widgetName && (!stPreset || stPreset === preset)) {
+                    wasAlreadyOpenHere = true;
+                  }
+                  toStop.push(stopPopupPreset(st.packId ?? packId, st.name, 'default'));
+                  toStop.push(stopPopupPreset(st.packId ?? packId, st.name, 'secondary'));
+                }
+                if (toStop.length > 0) {
+                  closedAny = true;
+                  await Promise.allSettled(toStop);
+                }
+              } catch {}
+            }
+
+            if (wasAlreadyOpenHere) {
+              try {
+                localStorage.removeItem('omarchy_popup_last_blur');
+              } catch {}
+              return;
+            }
+
+            if (!closedAny) {
+              try {
+                const lastBlurRaw = localStorage.getItem('omarchy_popup_last_blur');
+                if (lastBlurRaw) {
+                  const lastBlur = JSON.parse(lastBlurRaw);
+                  if (
+                    lastBlur?.name === widgetName &&
+                    Date.now() - (lastBlur.ts ?? 0) < 350 &&
+                    (!lastOpen || lastOpen.preset === preset)
+                  ) {
+                    localStorage.removeItem('omarchy_popup_last_blur');
+                    return;
+                  }
+                }
+              } catch {}
+            } else {
+              await new Promise((r) => setTimeout(r, 60));
+            }
+
+            try {
+              localStorage.removeItem('omarchy_popup_last_blur');
+              localStorage.setItem(
+                'omarchy_popup_last_opened',
+                JSON.stringify({ name: widgetName, preset, ts: Date.now() })
+              );
+            } catch {}
+
+            await zebar.startWidgetPreset(widgetName, preset);
+          } catch (err) {
+            console.error('[bar] openPopup failed:', err);
+          } finally {
+            popupSwitching = false;
+          }
+        }
+
+        function onPopupTriggerMouseDown(widgetName) {
+          return (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            openPopup(widgetName);
+          };
+        }
+
+        useEffect(() => {
+          providers.onOutput(() => setOutput(providers.outputMap));
+        }, []);
+
+        function getNetworkIcon(net) {
+          switch (net?.defaultInterface?.type) {
+            case 'ethernet':
+              return h('i', { className: 'nf nf-md-ethernet_cable' });
+            case 'proprietary_virtual':
+              return h('i', { className: 'nf nf-md-shield_lock_outline' });
+            case 'wifi': {
+              const s = net.defaultGateway?.signalStrength ?? 0;
+              if (s >= 80) return h('i', { className: 'nf nf-md-wifi_strength_4' });
+              if (s >= 60) return h('i', { className: 'nf nf-md-wifi_strength_3' });
+              if (s >= 40) return h('i', { className: 'nf nf-md-wifi_strength_2' });
+              if (s >= 20) return h('i', { className: 'nf nf-md-wifi_strength_1' });
+              return h('i', { className: 'nf nf-md-wifi_strength_outline' });
+            }
+            default:
+              return h('i', { className: 'nf nf-md-wifi_strength_off_outline muted' });
+          }
+        }
+
+        function getAudioIcon(audio) {
+          const dev = audio?.defaultPlaybackDevice;
+          if (!dev || dev.isMuted || dev.volume === 0) {
+            return h('i', { className: 'nf nf-md-volume_off muted' });
+          }
+          if (dev.volume >= 65) return h('i', { className: 'nf nf-md-volume_high' });
+          if (dev.volume >= 25) return h('i', { className: 'nf nf-md-volume_medium' });
+          return h('i', { className: 'nf nf-md-volume_low' });
+        }
+
+        function handleVolumeWheel(e) {
+          e.preventDefault();
+          const dev = output.audio?.defaultPlaybackDevice;
+          if (!dev || !output.audio?.setVolume) return;
+          const step = e.deltaY < 0 ? 5 : -5;
+          const next = Math.max(0, Math.min(100, Math.round(dev.volume + step)));
+          if (dev.isMuted && step > 0 && output.audio?.setMute) {
+            output.audio.setMute(false);
+          }
+          output.audio.setVolume(next);
+        }
+
+        function handleVolumeRightClick(e) {
+          e.preventDefault();
+          const dev = output.audio?.defaultPlaybackDevice;
+          if (!dev) return;
+          if (output.audio?.setMute) {
+            const nextMuted = !dev.isMuted;
+            output.audio.setMute(nextMuted);
+            if (!nextMuted && dev.volume === 0 && output.audio?.setVolume) {
+              output.audio.setVolume(50);
+            }
+          } else if (output.audio?.setVolume) {
+            output.audio.setVolume(dev.volume > 0 ? 0 : 50);
+          }
+        }
+
+        function getBatteryIcon(bat) {
+          const p = bat.chargePercent;
+          if (bat.isCharging) return h('i', { className: 'nf nf-md-battery_charging' });
+          if (p >= 90) return h('i', { className: 'nf nf-md-battery' });
+          if (p >= 70) return h('i', { className: 'nf nf-md-battery_70' });
+          if (p >= 50) return h('i', { className: 'nf nf-md-battery_50' });
+          if (p >= 30) return h('i', { className: 'nf nf-md-battery_30' });
+          if (p >= 15) return h('i', { className: 'nf nf-md-battery_20' });
+          return h('i', { className: 'nf nf-md-battery_alert' });
+        }
+
+        const workspaceWindows = collectWindows(
+          output.glazewm?.displayedWorkspace ?? output.glazewm?.focusedWorkspace
+        );
+        const focusedId = output.glazewm?.focusedContainer?.id;
+
+        const mediaSession = output.media?.currentSession;
+        const cpuUsage = Math.round(output.cpu?.usage ?? 0);
+        const memUsage = Math.round(output.memory?.usage ?? 0);
+        const batPct = Math.round(output.battery?.chargePercent ?? 0);
+        const batClass = output.battery?.isCharging
+          ? 'charging'
+          : batPct <= 15
+            ? 'crit'
+            : batPct <= 30
+              ? 'warn'
+              : '';
+
+        const now = output.date?.new;
+        const formattedClock =
+          showSeconds && now
+            ? now.toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false,
+              })
+            : output.date?.formatted;
+
+        const trayIcons = output.systray?.icons ?? [];
+
+        return h(
+          'div',
+          { className: 'bar' },
+          h(
+            'div',
+            { className: 'left' },
+            h(
+              'button',
+              {
+                className: 'launcher-btn',
+                onClick: () => runAction('launcher'),
+                onContextMenu: (e) => {
+                  e.preventDefault();
+                  runAction('start');
+                },
+                title: 'Left-click: Flow Launcher (Alt+Space) â€¢ Right-click: Windows Start Menu',
+              },
+              h('i', { className: 'nf nf-linux-archlinux' })
+            ),
+            output.glazewm &&
+              h(
+                'div',
+                { className: 'workspaces' },
+                output.glazewm.currentWorkspaces.map((ws) =>
+                  h(
+                    'button',
+                    {
+                      key: ws.name,
+                      className: `ws ${ws.hasFocus ? 'focused' : ''} ${ws.isDisplayed ? 'displayed' : ''}`,
+                      onClick: () => output.glazewm.runCommand(`focus --workspace ${ws.name}`),
+                      title: `Workspace ${ws.displayName ?? ws.name}`,
+                    },
+                    ws.displayName ?? ws.name
+                  )
+                )
+              ),
+            output.glazewm?.isPaused &&
+              h(
+                'button',
+                {
+                  className: 'pill badge-warn',
+                  onClick: () => output.glazewm.runCommand('wm-toggle-pause'),
+                },
+                'PAUSED'
+              ),
+            output.glazewm?.bindingModes?.map((bm) =>
+              h(
+                'button',
+                {
+                  key: bm.name,
+                  className: 'pill badge-accent',
+                  onClick: () =>
+                    output.glazewm.runCommand(`wm-disable-binding-mode --name ${bm.name}`),
+                },
+                (bm.displayName ?? bm.name).toUpperCase()
+              )
+            ),
+            output.glazewm &&
+              h(
+                'button',
+                {
+                  className: 'icon-btn',
+                  title: `Tiling: ${output.glazewm.tilingDirection} (click to toggle)`,
+                  onClick: () => output.glazewm.runCommand('toggle-tiling-direction'),
+                },
+                h('i', {
+                  className: `nf ${
+                    output.glazewm.tilingDirection === 'horizontal'
+                      ? 'nf-md-view_split_vertical'
+                      : 'nf-md-view_split_horizontal'
+                  }`,
+                })
+              ),
+            h(
+              'div',
+              { className: 'task-list' },
+              workspaceWindows.slice(0, 5).map((win) => {
+                const label = win.processName || win.title || 'Window';
+                const shortLabel = label.length > 18 ? label.slice(0, 18) + 'â€¦' : label;
+                const isFocused = win.id === focusedId || win.hasFocus;
+                return h(
+                  'button',
+                  {
+                    key: win.id,
+                    className: `task-item ${isFocused ? 'active' : ''}`,
+                    onClick: () => output.glazewm.runCommand(`focus --container-id ${win.id}`),
+                    title: win.title || label,
+                  },
+                  h('span', null, shortLabel)
+                );
+              })
+            )
+          ),
+          h(
+            'div',
+            { className: 'center' },
+            h(
+              'button',
+              {
+                className: 'clock',
+                onMouseDown: onPopupTriggerMouseDown('popup-calendar'),
+                onContextMenu: (e) => {
+                  e.preventDefault();
+                  setShowSeconds((s) => !s);
+                },
+                title: 'Left-click: Calendar Popup â€¢ Right-click: Toggle seconds',
+              },
+              h('i', { className: 'nf nf-md-clock_outline' }),
+              h('span', null, formattedClock)
+            ),
+            mediaSession?.title &&
+              h(
+                'div',
+                {
+                  className: 'media-pill',
+                  title: `${mediaSession.artist ?? ''} â€” ${mediaSession.title}`,
+                },
+                h(
+                  'button',
+                  {
+                    className: 'media-btn',
+                    onClick: () => output.media.togglePlayPause(),
+                    title: 'Play / Pause',
+                  },
+                  h('i', {
+                    className: `nf ${mediaSession.isPlaying ? 'nf-md-pause' : 'nf-md-play'}`,
+                  })
+                ),
+                h(
+                  'span',
+                  { className: 'media-text' },
+                  mediaSession.title.length > 22
+                    ? mediaSession.title.slice(0, 22) + 'â€¦'
+                    : mediaSession.title
+                ),
+                h(
+                  'button',
+                  {
+                    className: 'media-btn',
+                    onClick: () => output.media.next(),
+                    title: 'Next track',
+                  },
+                  h('i', { className: 'nf nf-md-skip_next' })
+                )
+              )
+          ),
+          h(
+            'div',
+            { className: 'right' },
+            trayIcons.length > 0 &&
+              h(
+                'div',
+                { className: 'systray' },
+                h(
+                  'button',
+                  {
+                    className: 'tray-toggle',
+                    onClick: () => setTrayExpanded((v) => !v),
+                    title: trayExpanded ? 'Collapse system tray' : 'Expand system tray',
+                  },
+                  h('i', {
+                    className: `nf ${trayExpanded ? 'nf-md-chevron_right' : 'nf-md-chevron_left'}`,
+                  })
+                ),
+                trayExpanded &&
+                  trayIcons.map((icon) =>
+                    h(
+                      'button',
+                      {
+                        key: icon.id,
+                        className: 'tray-icon',
+                        title: icon.tooltip,
+                        onClick: () => output.systray.onLeftClick(icon.id),
+                        onContextMenu: (e) => {
+                          e.preventDefault();
+                          output.systray.onRightClick(icon.id);
+                        },
+                        onAuxClick: (e) => {
+                          if (e.button === 1) output.systray.onMiddleClick(icon.id);
+                        },
+                      },
+                      h('img', { src: icon.iconUrl, alt: icon.tooltip })
+                    )
+                  )
+              ),
+            output.audio?.defaultPlaybackDevice &&
+              h(
+                'button',
+                {
+                  className: 'chip clickable',
+                  onWheel: handleVolumeWheel,
+                  onMouseDown: onPopupTriggerMouseDown('popup-audio'),
+                  onContextMenu: handleVolumeRightClick,
+                  title: 'Scroll: Volume â€¢ Left-click: Audio Mixer Popup â€¢ Right-click: Mute',
+                },
+                getAudioIcon(output.audio),
+                h('span', null, `${Math.round(output.audio.defaultPlaybackDevice.volume)}%`)
+              ),
+            output.network &&
+              h(
+                'button',
+                {
+                  className: 'chip clickable',
+                  onMouseDown: onPopupTriggerMouseDown('popup-control'),
+                  onContextMenu: (e) => {
+                    e.preventDefault();
+                    runAction('wifi');
+                  },
+                  title: 'Left-click: Control Center Popup â€¢ Right-click: Wi-Fi Settings',
+                },
+                getNetworkIcon(output.network),
+                h(
+                  'span',
+                  { className: 'net-name' },
+                  output.network.defaultGateway?.ssid ||
+                    (output.network.defaultInterface?.type === 'ethernet'
+                      ? 'ETH'
+                      : output.network.defaultInterface?.type === 'proprietary_virtual'
+                        ? 'VPN'
+                        : output.network.defaultInterface?.type === 'wifi'
+                          ? 'Wi-Fi'
+                          : 'Off')
+                )
+              ),
+            output.cpu &&
+              h(
+                'button',
+                {
+                  className: `chip clickable ${cpuUsage >= 85 ? 'crit' : cpuUsage >= 65 ? 'warn' : ''}`,
+                  onMouseDown: onPopupTriggerMouseDown('popup-control'),
+                  onContextMenu: (e) => {
+                    e.preventDefault();
+                    runAction('taskmgr');
+                  },
+                  title: `CPU ${cpuUsage}% â€¢ Left-click: Control Center â€¢ Right-click: Task Manager`,
+                },
+                h('i', { className: 'nf nf-oct-cpu' }),
+                h('span', null, `${cpuUsage}%`)
+              ),
+            output.memory &&
+              h(
+                'button',
+                {
+                  className: `chip clickable ${memUsage >= 90 ? 'crit' : memUsage >= 75 ? 'warn' : ''}`,
+                  onMouseDown: onPopupTriggerMouseDown('popup-control'),
+                  onContextMenu: (e) => {
+                    e.preventDefault();
+                    runAction('taskmgr');
+                  },
+                  title: `RAM ${memUsage}% â€¢ Left-click: Control Center â€¢ Right-click: Task Manager`,
+                },
+                h('i', { className: 'nf nf-md-memory' }),
+                h('span', null, `${memUsage}%`)
+              ),
+            output.battery &&
+              h(
+                'button',
+                {
+                  className: `chip clickable ${batClass}`,
+                  onMouseDown: onPopupTriggerMouseDown('popup-control'),
+                  onContextMenu: (e) => {
+                    e.preventDefault();
+                    runAction('battery');
+                  },
+                  title: `Battery ${batPct}%${output.battery.isCharging ? ' (Charging)' : ''} â€¢ Left-click: Control Center`,
+                },
+                getBatteryIcon(output.battery),
+                h('span', null, `${batPct}%`)
+              ),
+            h(
+              'button',
+              {
+                className: 'icon-btn power-btn',
+                onMouseDown: onPopupTriggerMouseDown('popup-power'),
+                title: 'Power Menu Popup',
+              },
+              h('i', { className: 'nf nf-md-power' })
+            )
+          )
+        );
+      }
+
+      createRoot(document.getElementById('root')).render(h(App));
+      })();
+    </script>
+  </body>
+</html>

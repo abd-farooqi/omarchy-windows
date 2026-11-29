@@ -1,0 +1,252 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" type="text/css" href="./popup.css" />
+    <script src="./popup-utils.js"></script>
+    <script src="./vendor-bundle.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      (function () {
+      const React = window.React;
+      const { useState, useEffect, useRef } = React;
+      const { createRoot } = window.ReactDOM;
+      const zebar = window.zebar;
+
+      const h = React.createElement;
+      const AHK = 'C:\\Program Files\\AutoHotkey\\v2\\AutoHotkey64.exe';
+      const ACT = '{{USERPROFILE_ESCAPED}}\\.glzr\\zebar\\omarchy-bar\\bar-action.ahk';
+      const { closeSelf } = window.OmarchyPopup.init(zebar, 'popup-control');
+
+      function runAction(...args) {
+        return zebar.shellSpawn(AHK, [ACT, ...args]).catch(console.error);
+      }
+
+      async function runAndClose(...args) {
+        await runAction(...args);
+        closeSelf('action');
+      }
+
+      const providers = zebar.createProviderGroup({
+        network: { type: 'network' },
+        cpu: { type: 'cpu' },
+        memory: { type: 'memory' },
+        battery: { type: 'battery' },
+      });
+
+      function getNetworkIconClass(net) {
+        switch (net?.defaultInterface?.type) {
+          case 'ethernet':
+            return 'nf-md-ethernet_cable';
+          case 'proprietary_virtual':
+            return 'nf-md-shield_lock_outline';
+          case 'wifi':
+            return 'nf-md-wifi';
+          default:
+            return 'nf-md-wifi_off';
+        }
+      }
+
+      function App() {
+        const [output, setOutput] = useState(providers.outputMap);
+        const [brightness, setBrightness] = useState(80);
+        const [brightnessAvailable, setBrightnessAvailable] = useState(true);
+        const [powerMode, setPowerMode] = useState('balanced');
+        const brightnessTimerRef = useRef(null);
+
+        useEffect(() => {
+          providers.onOutput(() => setOutput(providers.outputMap));
+
+          zebar
+            .shellExec(AHK, [ACT, 'get-control-state'])
+            .then((res) => {
+              const raw = (res?.stdout ?? '').trim();
+              if (!raw) return;
+              const data = JSON.parse(raw);
+              if (typeof data.brightness === 'number') {
+                if (data.brightness >= 0) {
+                  setBrightness(data.brightness);
+                  setBrightnessAvailable(true);
+                } else {
+                  setBrightnessAvailable(false);
+                }
+              }
+              if (data.powerMode) {
+                setPowerMode(data.powerMode);
+              }
+            })
+            .catch(() => {});
+
+          return () => {
+            if (brightnessTimerRef.current) clearTimeout(brightnessTimerRef.current);
+          };
+        }, []);
+
+        const cpu = Math.round(output.cpu?.usage ?? 0);
+        const mem = Math.round(output.memory?.usage ?? 0);
+        const memUsedGb = ((output.memory?.usedMemory ?? 0) / 1073741824).toFixed(1);
+        const memTotalGb = ((output.memory?.totalMemory ?? 0) / 1073741824).toFixed(0);
+        const bat = Math.round(output.battery?.chargePercent ?? 0);
+        const ssid =
+          output.network?.defaultGateway?.ssid ||
+          output.network?.defaultInterface?.friendlyName ||
+          'Disconnected';
+        const ip = output.network?.defaultInterface?.ipv4Addresses?.[0] ?? '';
+
+        function handleBrightnessChange(val) {
+          const num = Number(val);
+          setBrightness(num);
+          if (brightnessTimerRef.current) clearTimeout(brightnessTimerRef.current);
+          brightnessTimerRef.current = setTimeout(() => {
+            runAction('brightness', String(num));
+          }, 120);
+        }
+
+        function handleBrightnessCommit(val) {
+          if (brightnessTimerRef.current) clearTimeout(brightnessTimerRef.current);
+          runAction('brightness', String(Number(val)));
+        }
+
+        function handlePowerMode(mode) {
+          setPowerMode(mode);
+          runAction('powermode', mode);
+        }
+
+        return h(
+          'div',
+          { className: 'popup' },
+          h(
+            'div',
+            { className: 'popup-header' },
+            h('div', { className: 'popup-title' }, h('i', { className: 'nf nf-md-tune_variant' }), ' Control Center'),
+            h(
+              'button',
+              { className: 'close-btn', onClick: () => closeSelf('manual'), title: 'Close (Esc)' },
+              h('i', { className: 'nf nf-md-close' })
+            )
+          ),
+          h(
+            'div',
+            { className: 'section' },
+            h(
+              'div',
+              { className: 'section-label' },
+              h('span', null, 'Network'),
+              h('span', { style: { color: 'var(--cyan)' } }, ip)
+            ),
+            h(
+              'div',
+              { className: 'row' },
+              h(
+                'div',
+                { className: 'dev-name', title: ssid },
+                h('i', {
+                  className: `nf ${getNetworkIconClass(output.network)}`,
+                  style: { color: 'var(--accent)', marginRight: '6px' },
+                }),
+                ssid
+              )
+            ),
+            h(
+              'div',
+              { className: 'btn-grid-2' },
+              h(
+                'button',
+                { className: 'btn', onClick: () => runAndClose('wifi') },
+                h('i', { className: 'nf nf-md-wifi_cog' }),
+                ' Wi-Fi'
+              ),
+              h(
+                'button',
+                { className: 'btn', onClick: () => runAndClose('bluetooth') },
+                h('i', { className: 'nf nf-md-bluetooth' }),
+                ' Bluetooth'
+              )
+            )
+          ),
+          brightnessAvailable &&
+            h(
+              'div',
+              { className: 'section' },
+              h('div', { className: 'section-label' }, h('span', null, 'Display Brightness'), h('span', null, `${brightness}%`)),
+              h(
+                'div',
+                { className: 'slider-row' },
+                h('i', { className: 'nf nf-md-brightness_6', style: { color: 'var(--yellow)', fontSize: '14px' } }),
+                h('input', {
+                  type: 'range',
+                  min: '5',
+                  max: '100',
+                  step: '5',
+                  value: brightness,
+                  onChange: (e) => handleBrightnessChange(e.target.value),
+                  onPointerUp: (e) => handleBrightnessCommit(e.target.value),
+                })
+              )
+            ),
+          h(
+            'div',
+            { className: 'section' },
+            h('div', { className: 'section-label' }, h('span', null, 'Power Mode')),
+            h(
+              'div',
+              { className: 'btn-grid' },
+              h('button', { className: `btn ${powerMode === 'saver' ? 'active' : ''}`, onClick: () => handlePowerMode('saver') }, 'Saver'),
+              h('button', { className: `btn ${powerMode === 'balanced' ? 'active' : ''}`, onClick: () => handlePowerMode('balanced') }, 'Balanced'),
+              h('button', { className: `btn ${powerMode === 'performance' ? 'active' : ''}`, onClick: () => handlePowerMode('performance') }, 'Perf')
+            )
+          ),
+          h(
+            'div',
+            { className: 'section' },
+            h('div', { className: 'section-label' }, h('span', null, 'System')),
+            h('div', { className: 'row' }, h('span', null, 'CPU'), h('span', null, `${cpu}%`)),
+            h('div', { className: 'meter' }, h('div', { className: `meter-fill ${cpu >= 85 ? 'crit' : cpu >= 65 ? 'warn' : ''}`, style: { width: `${cpu}%` } })),
+            h('div', { className: 'row' }, h('span', null, 'RAM'), h('span', null, `${memUsedGb} / ${memTotalGb} GB (${mem}%)`)),
+            h('div', { className: 'meter' }, h('div', { className: `meter-fill ${mem >= 90 ? 'crit' : mem >= 75 ? 'warn' : ''}`, style: { width: `${mem}%` } })),
+            output.battery &&
+              h(
+                React.Fragment,
+                null,
+                h(
+                  'div',
+                  { className: 'row' },
+                  h('span', null, 'Battery'),
+                  h('span', null, `${bat}%${output.battery.isCharging ? ' (Charging)' : ''}`)
+                ),
+                h(
+                  'div',
+                  { className: 'meter' },
+                  h('div', {
+                    className: `meter-fill ${output.battery.isCharging ? 'green' : bat <= 20 ? 'crit' : ''}`,
+                    style: { width: `${bat}%` },
+                  })
+                )
+              ),
+            h(
+              'div',
+              { className: 'row', style: { marginTop: '4px' } },
+              h(
+                'button',
+                { className: 'footer-link', onClick: () => runAndClose('taskmgr') },
+                h('i', { className: 'nf nf-md-chart_areaspline' }),
+                ' Task Manager'
+              ),
+              h(
+                'button',
+                { className: 'footer-link', onClick: () => runAndClose('battery') },
+                h('i', { className: 'nf nf-md-battery_heart_variant' }),
+                ' Power Settings'
+              )
+            )
+          )
+        );
+      }
+
+      createRoot(document.getElementById('root')).render(h(App));
+      })();
+    </script>
+  </body>
+</html>

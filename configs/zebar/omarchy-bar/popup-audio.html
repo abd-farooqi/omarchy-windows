@@ -1,0 +1,175 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" type="text/css" href="./popup.css" />
+    <script src="./popup-utils.js"></script>
+    <script src="./vendor-bundle.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      (function () {
+      const React = window.React;
+      const { useState, useEffect } = React;
+      const { createRoot } = window.ReactDOM;
+      const zebar = window.zebar;
+
+      const h = React.createElement;
+      const AHK = 'C:\\Program Files\\AutoHotkey\\v2\\AutoHotkey64.exe';
+      const ACT = '{{USERPROFILE_ESCAPED}}\\.glzr\\zebar\\omarchy-bar\\bar-action.ahk';
+      const { closeSelf } = window.OmarchyPopup.init(zebar, 'popup-audio');
+
+      async function openSettings(action) {
+        try {
+          await zebar.shellSpawn(AHK, [ACT, action]);
+        } catch (err) {
+          console.error('[popup-audio] settings action failed:', err);
+        }
+        closeSelf('action');
+      }
+
+      const providers = zebar.createProviderGroup({
+        audio: { type: 'audio' },
+      });
+
+      function App() {
+        const [output, setOutput] = useState(providers.outputMap);
+
+        useEffect(() => {
+          providers.onOutput(() => setOutput(providers.outputMap));
+        }, []);
+
+        const audio = output.audio;
+        const playback = audio?.playbackDevices ?? [];
+        const recording = audio?.recordingDevices ?? [];
+
+        function setVol(dev, val) {
+          const num = Number(val);
+          if (dev.isMuted && num > 0) {
+            audio?.setMute(false, { deviceId: dev.deviceId });
+          }
+          audio?.setVolume(num, { deviceId: dev.deviceId });
+        }
+
+        function toggleMute(dev) {
+          const nextMuted = !dev.isMuted;
+          audio?.setMute(nextMuted, { deviceId: dev.deviceId });
+          if (!nextMuted && Math.round(dev.volume) === 0) {
+            audio?.setVolume(50, { deviceId: dev.deviceId });
+          }
+        }
+
+        return h(
+          'div',
+          { className: 'popup' },
+          h(
+            'div',
+            { className: 'popup-header' },
+            h(
+              'div',
+              { className: 'popup-title' },
+              h('i', { className: 'nf nf-md-volume_high' }),
+              ' Audio Mixer'
+            ),
+            h(
+              'button',
+              { className: 'close-btn', onClick: () => closeSelf('manual'), title: 'Close (Esc)' },
+              h('i', { className: 'nf nf-md-close' })
+            )
+          ),
+          h(
+            'div',
+            { className: 'section' },
+            h('div', { className: 'section-label' }, h('span', null, 'Output Devices')),
+            playback.length === 0
+              ? h('div', { className: 'empty-note' }, audio ? 'No output devices found' : 'Loading audio devicesâ€¦')
+              : playback.map((dev) =>
+                  h(
+                    'div',
+                    { key: dev.deviceId, style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+                    h('div', { className: 'dev-name', title: dev.name }, `${dev.isDefaultPlayback ? 'â— ' : ''}${dev.name}`),
+                    h(
+                      'div',
+                      { className: 'slider-row' },
+                      h(
+                        'button',
+                        {
+                          className: `mute-btn ${dev.isMuted || dev.volume === 0 ? 'muted' : ''}`,
+                          onClick: () => toggleMute(dev),
+                          title: dev.isMuted ? 'Unmute' : 'Mute',
+                        },
+                        h('i', {
+                          className: `nf ${dev.isMuted || dev.volume === 0 ? 'nf-md-volume_off' : 'nf-md-volume_high'}`,
+                        })
+                      ),
+                      h('input', {
+                        type: 'range',
+                        min: '0',
+                        max: '100',
+                        value: Math.round(dev.volume),
+                        onChange: (e) => setVol(dev, e.target.value),
+                      }),
+                      h('span', { className: 'pct' }, `${Math.round(dev.volume)}%`)
+                    )
+                  )
+                )
+          ),
+          recording.length > 0 &&
+            h(
+              'div',
+              { className: 'section' },
+              h('div', { className: 'section-label' }, h('span', null, 'Input / Microphone')),
+              recording.slice(0, 2).map((dev) =>
+                h(
+                  'div',
+                  { key: dev.deviceId, style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+                  h('div', { className: 'dev-name', title: dev.name }, `${dev.isDefaultRecording ? 'â— ' : ''}${dev.name}`),
+                  h(
+                    'div',
+                    { className: 'slider-row' },
+                    h(
+                      'button',
+                      {
+                        className: `mute-btn ${dev.isMuted ? 'muted' : ''}`,
+                        onClick: () => toggleMute(dev),
+                        title: dev.isMuted ? 'Unmute microphone' : 'Mute microphone',
+                      },
+                      h('i', { className: `nf ${dev.isMuted ? 'nf-md-microphone_off' : 'nf-md-microphone'}` })
+                    ),
+                    h('input', {
+                      type: 'range',
+                      min: '0',
+                      max: '100',
+                      value: Math.round(dev.volume),
+                      onChange: (e) => setVol(dev, e.target.value),
+                    }),
+                    h('span', { className: 'pct' }, `${Math.round(dev.volume)}%`)
+                  )
+                )
+              )
+            ),
+          h(
+            'div',
+            { className: 'row' },
+            h(
+              'button',
+              { className: 'footer-link', onClick: () => openSettings('sound-output') },
+              h('i', { className: 'nf nf-md-speaker' }),
+              ' Sound Output'
+            ),
+            h(
+              'button',
+              { className: 'footer-link', onClick: () => openSettings('sound') },
+              h('i', { className: 'nf nf-md-tune' }),
+              ' App Mixer'
+            )
+          )
+        );
+      }
+
+      createRoot(document.getElementById('root')).render(h(App));
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,144 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" type="text/css" href="./popup.css" />
+    <script src="./popup-utils.js"></script>
+    <script src="./vendor-bundle.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      (function () {
+      const React = window.React;
+      const { useState, useEffect } = React;
+      const { createRoot } = window.ReactDOM;
+      const zebar = window.zebar;
+
+      const h = React.createElement;
+      const { closeSelf } = window.OmarchyPopup.init(zebar, 'popup-calendar');
+
+      const providers = zebar.createProviderGroup({
+        date: { type: 'date', formatting: 'HH:mm:ss' },
+      });
+
+      const DOW = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+      const MONTHS = [
+        'January', 'February', 'March', 'April', 'May', 'June',
+        'July', 'August', 'September', 'October', 'November', 'December',
+      ];
+
+      function App() {
+        const [output, setOutput] = useState(providers.outputMap);
+        const now = output.date?.new ?? new Date();
+        const [viewYear, setViewYear] = useState(now.getFullYear());
+        const [viewMonth, setViewMonth] = useState(now.getMonth());
+
+        useEffect(() => {
+          providers.onOutput(() => setOutput(providers.outputMap));
+        }, []);
+
+        const isViewingCurrentMonth =
+          viewYear === now.getFullYear() && viewMonth === now.getMonth();
+
+        const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+        const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+        const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+
+        const cells = [];
+        for (let i = firstDay - 1; i >= 0; i--) {
+          cells.push({ d: prevMonthDays - i, other: true });
+        }
+        for (let d = 1; d <= daysInMonth; d++) {
+          const isToday =
+            d === now.getDate() &&
+            viewMonth === now.getMonth() &&
+            viewYear === now.getFullYear();
+          cells.push({ d, other: false, today: isToday });
+        }
+        while (cells.length % 7 !== 0) {
+          cells.push({ d: cells.length - (firstDay + daysInMonth) + 1, other: true });
+        }
+
+        function shiftMonth(delta) {
+          const dt = new Date(viewYear, viewMonth + delta, 1);
+          setViewYear(dt.getFullYear());
+          setViewMonth(dt.getMonth());
+        }
+
+        function resetToToday() {
+          setViewYear(now.getFullYear());
+          setViewMonth(now.getMonth());
+        }
+
+        const dateStr = now.toLocaleDateString(undefined, {
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+        });
+
+        return h(
+          'div',
+          { className: 'popup' },
+          h(
+            'div',
+            { className: 'popup-header' },
+            h('div', { className: 'popup-title' }, h('i', { className: 'nf nf-md-calendar' }), ' Calendar'),
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+              !isViewingCurrentMonth &&
+                h('button', { className: 'today-pill', onClick: resetToToday, title: 'Jump to current month' }, 'Today'),
+              h(
+                'button',
+                { className: 'close-btn', onClick: () => closeSelf('manual'), title: 'Close (Esc)' },
+                h('i', { className: 'nf nf-md-close' })
+              )
+            )
+          ),
+          h(
+            'div',
+            { className: 'section' },
+            h('div', { className: 'cal-big-time' }, output.date?.formatted ?? now.toLocaleTimeString([], { hour12: false })),
+            h('div', { className: 'cal-big-date' }, dateStr)
+          ),
+          h(
+            'div',
+            { className: 'section' },
+            h(
+              'div',
+              { className: 'cal-nav' },
+              h(
+                'button',
+                { className: 'close-btn', onClick: () => shiftMonth(-1), title: 'Previous month' },
+                h('i', { className: 'nf nf-md-chevron_left' })
+              ),
+              h(
+                'button',
+                { className: 'cal-month-btn', onClick: resetToToday, title: 'Click to jump to today' },
+                `${MONTHS[viewMonth]} ${viewYear}`
+              ),
+              h(
+                'button',
+                { className: 'close-btn', onClick: () => shiftMonth(1), title: 'Next month' },
+                h('i', { className: 'nf nf-md-chevron_right' })
+              )
+            ),
+            h(
+              'div',
+              { className: 'cal-grid' },
+              DOW.map((d) => h('div', { key: d, className: 'cal-dow' }, d)),
+              cells.map((c, idx) =>
+                h('div', { key: idx, className: `cal-day ${c.other ? 'other' : ''} ${c.today ? 'today' : ''}` }, c.d)
+              )
+            )
+          )
+        );
+      }
+
+      createRoot(document.getElementById('root')).render(h(App));
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,125 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" type="text/css" href="./popup.css" />
+    <script src="./popup-utils.js"></script>
+    <script src="./vendor-bundle.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      (function () {
+      const React = window.React;
+      const { useState, useRef, useEffect } = React;
+      const { createRoot } = window.ReactDOM;
+      const zebar = window.zebar;
+
+      const h = React.createElement;
+      const AHK = 'C:\\Program Files\\AutoHotkey\\v2\\AutoHotkey64.exe';
+      const ACT = '{{USERPROFILE_ESCAPED}}\\.glzr\\zebar\\omarchy-bar\\bar-action.ahk';
+      const { closeSelf } = window.OmarchyPopup.init(zebar, 'popup-power');
+
+      async function executeAction(action) {
+        try {
+          await zebar.shellSpawn(AHK, [ACT, action]);
+        } catch (err) {
+          console.error('[popup-power] action failed:', err);
+        }
+        closeSelf('action');
+      }
+
+      function App() {
+        const [confirming, setConfirming] = useState(null);
+        const timerRef = useRef(null);
+
+        useEffect(() => {
+          return () => {
+            if (timerRef.current) clearTimeout(timerRef.current);
+          };
+        }, []);
+
+        function handleDestructive(action) {
+          if (confirming === action) {
+            if (timerRef.current) clearTimeout(timerRef.current);
+            setConfirming(null);
+            executeAction(action);
+            return;
+          }
+          setConfirming(action);
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => setConfirming(null), 4000);
+        }
+
+        return h(
+          'div',
+          { className: 'popup' },
+          h(
+            'div',
+            { className: 'popup-header' },
+            h('div', { className: 'popup-title' }, h('i', { className: 'nf nf-md-power' }), ' Power'),
+            h(
+              'button',
+              { className: 'close-btn', onClick: () => closeSelf('manual'), title: 'Close (Esc)' },
+              h('i', { className: 'nf nf-md-close' })
+            )
+          ),
+          h(
+            'button',
+            {
+              className: 'btn',
+              onClick: () => {
+                setConfirming(null);
+                executeAction('lock');
+              },
+            },
+            h('i', { className: 'nf nf-md-lock' }),
+            ' Lock Screen'
+          ),
+          h(
+            'button',
+            {
+              className: 'btn',
+              onClick: () => {
+                setConfirming(null);
+                executeAction('sleep');
+              },
+            },
+            h('i', { className: 'nf nf-md-weather_night' }),
+            ' Sleep'
+          ),
+          h(
+            'button',
+            {
+              className: `btn ${confirming === 'signout' ? 'confirm-danger' : 'danger'}`,
+              onClick: () => handleDestructive('signout'),
+            },
+            h('i', { className: 'nf nf-md-logout' }),
+            confirming === 'signout' ? ' Confirm Sign Out?' : ' Sign Out'
+          ),
+          h(
+            'button',
+            {
+              className: `btn ${confirming === 'restart' ? 'confirm-danger' : 'danger'}`,
+              onClick: () => handleDestructive('restart'),
+            },
+            h('i', { className: 'nf nf-md-restart' }),
+            confirming === 'restart' ? ' Confirm Restart?' : ' Restart'
+          ),
+          h(
+            'button',
+            {
+              className: `btn ${confirming === 'shutdown' ? 'confirm-danger' : 'danger'}`,
+              onClick: () => handleDestructive('shutdown'),
+            },
+            h('i', { className: 'nf nf-md-power_standby' }),
+            confirming === 'shutdown' ? ' Confirm Shut Down?' : ' Shut Down'
+          )
+        );
+      }
+
+      createRoot(document.getElementById('root')).render(h(App));
+      })();
+    </script>
+  </body>
+</html>
